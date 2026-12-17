@@ -1,0 +1,44 @@
+name: ci
+on:
+  push:
+    branches: [stage]
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "checks ran for ${{ github.event_name }}"; cat a.txt
+  # merge_group only: the council status on the group commit.
+  council-gate:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.merge_group.base_sha }}
+      - name: Council gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: node ops/scripts/council-gate.mjs --repo "$REPO" --base "$BASE_SHA" --head "$HEAD_SHA"
+  ci-summary:
+    if: always()
+    needs: [checks, council-gate]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1 ;; esac
