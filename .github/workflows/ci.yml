@@ -1,0 +1,58 @@
+name: Queue policy rehearsal
+on:
+  pull_request:
+    branches: [queue-proof-1221]
+  merge_group:
+    types: [checks_requested]
+permissions: {}
+jobs:
+  rehearsal-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Testing the branch policy with an inert fixture."
+  rehearsal-review:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Synthetic review for the isolated repository."
+  actor-test:
+    needs: [rehearsal-ci, rehearsal-review]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository_id == '1501253032' &&
+      github.actor_id == '53573740' &&
+      github.event.pull_request.head.repo.id == 1501253032 &&
+      github.head_ref == 'queue-candidate-1221' &&
+      github.base_ref == 'queue-proof-1221'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Validate write access to a disposable control ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api --method POST repos/Dodd-Zone/merge-queue-scratch/git/refs -f ref=refs/heads/queue-control-1221 -f sha="$HEAD" --jq .ref
+      - name: Check that the unlisted App cannot update the protected branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if result=$(gh api --method PATCH repos/Dodd-Zone/merge-queue-scratch/git/refs/heads/queue-proof-1221 -f sha="$HEAD" -F force=false 2>&1); then
+            echo "Unexpected direct update"; exit 1
+          fi
+          echo "$result"
+          grep -Eiq 'protected|merge queue|rule violations|pull request is required|changes must be made' <<< "$result"
+      - name: Check that the unlisted App cannot enter the queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_ID: ${{ github.event.pull_request.node_id }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if result=$(gh api graphql -f query='mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head}){mergeQueueEntry{id}}}' -f id="$PR_ID" -f head="$HEAD" 2>&1); then
+            echo "Unexpected queue admission"; exit 1
+          fi
+          echo "$result"
+          grep -Eiq 'protected|not authorized|not allowed|not permitted|push access|restricted' <<< "$result"
+
